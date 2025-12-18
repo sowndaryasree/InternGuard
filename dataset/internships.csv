@@ -1,0 +1,31 @@
+description,stipend,email,label
+"Pay registration fee to get internship certificate",0,gmail.com,scam
+"Pay money for training and placement guarantee",0,yahoo.com,scam
+"Registration fee required before interview",0,outlook.com,scam
+"Internship asks security deposit",0,gmail.com,scam
+"Training based internship with upfront payment",0,rediffmail.com,scam
+"Job guaranteed after course payment",0,gmail.com,scam
+"Online internship without interview process",1000,gmail.com,suspicious
+"Unpaid internship with certificate only",0,gmail.com,suspicious
+"Work from home internship no salary first month",0,yahoo.com,suspicious
+"Remote internship without company details",2000,gmail.com,suspicious
+"Internship with no HR contact",3000,outlook.com,suspicious
+"Short term internship with minimal stipend",2500,gmail.com,suspicious
+"Python developer internship with offer letter",12000,company.com,legit
+"Software internship at TCS with stipend",15000,tcs.com,legit
+"Web development internship at startup",8000,startup.com,legit
+"Data analyst internship with mentor support",10000,analytics.com,legit
+"ML internship at research lab",18000,university.edu,legit
+"Backend internship with official email",14000,techstartup.com,legit
+"Frontend internship with HR contact",9000,company.com,legit
+"Cybersecurity internship at firm",16000,security.com,legit
+"Internship requiring Aadhaar details early",0,gmail.com,scam
+"Internship asking bank details before offer",0,gmail.com,scam
+"Guaranteed job offer after internship payment",0,yahoo.com,scam
+"Internship with fake company website",0,gmail.com,scam
+"Paid internship at funded startup",15000,startup.com,legit
+"Campus internship through placement cell",12000,college.edu,legit
+"Government organization internship",10000,gov.in,legit
+"Internship with official HR interview",13000,company.com,legit
+"Online internship with flexible hours",3000,gmail.com,suspicious
+"Skill training internship with small stipend",4000,gmail.com,suspicious
