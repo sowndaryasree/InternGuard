@@ -311,6 +311,17 @@ function bindEvents() {
     document.getElementById("resultCard").classList.add("hidden");
   });
 
+  document.getElementById("resetCheckBtn").addEventListener("click", () => {
+    input.value = "";
+    document.getElementById("emailInput").value = "";
+    document.getElementById("stipendInput").value = "";
+    document.getElementById("optionalFields").classList.add("hidden");
+    document.getElementById("filePill").classList.add("hidden");
+    document.getElementById("resultCard").classList.add("hidden");
+    lastResult = null;
+    input.focus();
+  });
+
   document.getElementById("shareCardBtn").addEventListener("click", () => {
     if (!lastResult) return;
     const canvas = document.createElement("canvas");
