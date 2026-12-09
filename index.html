@@ -3,177 +3,81 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>InternGuard — AI Internship &amp; Job Scam Detector</title>
+  <title>InternGuard</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
 </head>
 <body>
-  <header class="topbar">
+  <header class="minimal-header">
     <div class="brand">
-      <img src="/favicon.svg" alt="InternGuard" width="32" height="32" />
-      <div>
-        <span class="brand-title">InternGuard</span>
-        <span class="brand-sub">AI Internship &amp; Recruitment Fraud Verification Engine</span>
-      </div>
+      <img src="/favicon.svg" alt="InternGuard" width="24" height="24" />
+      <span>InternGuard</span>
     </div>
-
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="scanner" type="button">Offer &amp; Recruiter Scanner</button>
-      <button class="tab" data-tab="batch" type="button">Bulk CSV Audit</button>
-      <button class="tab" data-tab="metrics" type="button">20K-Record Model Benchmarks</button>
-    </nav>
   </header>
 
-  <main class="container">
-    <div class="notice-bar">
-      <strong>Hybrid ML + Heuristic Audit:</strong> Evaluates offers using TF-IDF (1,2)-gram + Logistic Regression trained on <strong>20,280 EMSCAD &amp; campus internship records</strong> combined with 10 deterministic recruiter-fraud checks.
-    </div>
+  <main class="stage">
+    <div class="center-wrap">
+      <h1 class="hero-title">Verify any internship offer in seconds</h1>
 
-    <!-- ==================== TAB 1: OFFER & RECRUITER SCANNER ==================== -->
-    <section id="tab-scanner" class="tab-panel active">
-      <div class="grid-two">
-        <div class="card">
-          <h2>1. Paste Internship Offer or Forward</h2>
-          <p class="muted">Enter the job/internship text, recruiter email domain, and promised monthly stipend to detect scams before paying fees or sharing personal IDs.</p>
-
-          <div class="preset-row">
-            <button class="chip" data-preset="fee_scam" type="button">Preset: Fee Scam</button>
-            <button class="chip" data-preset="id_phishing" type="button">Preset: Bank/ID Trap</button>
-            <button class="chip" data-preset="unpaid_vague" type="button">Preset: Suspicious Unpaid</button>
-            <button class="chip" data-preset="verified_tech" type="button">Preset: Verified MNC</button>
-          </div>
-
-          <label class="field-label" for="offerDesc">Internship Description / WhatsApp / Email Text</label>
-          <textarea id="offerDesc" rows="4" placeholder="Paste internship message, offer letter text, or job post...">URGENT HIRING: Pay Rs 1499 registration and documentation fee to confirm your MNC internship slot immediately. Direct selection without interview!</textarea>
-
-          <div class="controls-row">
-            <div class="control-box">
-              <label class="field-label" for="recruiterEmail">Recruiter Email or Domain</label>
-              <input id="recruiterEmail" type="text" value="hr.careers.india@gmail.com" placeholder="e.g. hr@zoho.com or gmail.com" />
-            </div>
-
-            <div class="control-box">
-              <label class="field-label" for="stipendInput">Promised Monthly Stipend (&#8377;)</label>
-              <input id="stipendInput" type="number" min="0" step="500" value="0" />
-            </div>
-          </div>
-
-          <div class="checkbox-row">
-            <label class="check-item"><input id="hasWebsiteCheck" type="checkbox" /> Verified Company Website &amp; LinkedIn</label>
-            <label class="check-item"><input id="hasInterviewCheck" type="checkbox" /> Formal Technical / HR Interview</label>
-          </div>
-
-          <div class="btn-row">
-            <button id="scanBtn" class="btn btn-primary" type="button">Verify Internship Offer</button>
-            <button id="clearBtn" class="btn btn-secondary" type="button">Clear</button>
-          </div>
+      <div class="prompt-box">
+        <div id="filePill" class="file-pill hidden">
+          <span id="fileNameLabel">offer_letter.pdf</span>
+          <button id="removeFileBtn" type="button" aria-label="Remove file">&times;</button>
         </div>
 
-        <div class="card">
-          <div class="result-header">
-            <div>
-              <span class="small-label">INTERNGUARD VERDICT</span>
-              <div class="verdict" id="verdictText">HIGH RISK — SCAM DETECTED</div>
-            </div>
-            <div class="risk-box">
-              <span class="small-label">FRAUD RISK</span>
-              <div class="risk-num" id="riskScoreText">96%</div>
-            </div>
-          </div>
+        <textarea
+          id="offerInput"
+          rows="3"
+          placeholder="Paste an internship message, email, or upload an offer letter (PDF, DOCX, CSV)..."
+        ></textarea>
 
-          <div class="prob-bars">
-            <div class="prob-row">
-              <span>Legitimate Offer Probability</span>
-              <span id="legitPct">2.1%</span>
-            </div>
-            <div class="bar-track"><div id="legitBar" class="bar-fill legit" style="width: 2%"></div></div>
-
-            <div class="prob-row">
-              <span>Suspicious / Unverified Probability</span>
-              <span id="suspiciousPct">4.9%</span>
-            </div>
-            <div class="bar-track"><div id="suspiciousBar" class="bar-fill suspicious" style="width: 5%"></div></div>
-
-            <div class="prob-row">
-              <span>Scam / Fraud Probability</span>
-              <span id="scamPct">93.0%</span>
-            </div>
-            <div class="bar-track"><div id="scamBar" class="bar-fill scam" style="width: 93%"></div></div>
-          </div>
-
-          <h3 class="subhead">Detected Red Flags &amp; Verification Signals</h3>
-          <ul id="signalsList" class="signals-list"></ul>
-
-          <div class="export-row">
-            <button id="downloadAuditPngBtn" class="btn btn-secondary btn-sm" type="button">&#128248; Download Verification Card (PNG)</button>
-            <button id="downloadAuditJsonBtn" class="btn btn-secondary btn-sm" type="button">&#128196; Export JSON Report</button>
-          </div>
+        <div id="optionalFields" class="optional-row hidden">
+          <input id="emailInput" type="text" placeholder="Recruiter email (e.g. hr@company.com)" />
+          <input id="stipendInput" type="number" min="0" step="500" placeholder="Monthly stipend (₹)" />
         </div>
-      </div>
-    </section>
 
-    <!-- ==================== TAB 2: BULK CSV AUDIT ==================== -->
-    <section id="tab-batch" class="tab-panel">
-      <div class="card">
-        <div class="card-head-row">
-          <div>
-            <h2>Bulk Placement Drive &amp; Portal CSV Scanner</h2>
-            <p class="muted">Upload a CSV with columns <code>description,stipend,email_domain</code> to screen multiple internship postings at once.</p>
-          </div>
-          <div class="btn-row">
-            <button id="sampleCsvBtn" class="btn btn-secondary" type="button">&#8595; Download Sample CSV</button>
-            <label class="btn btn-primary file-btn" for="batchCsvInput">
-              &#8593; Upload Postings CSV
-              <input id="batchCsvInput" type="file" accept=".csv" hidden />
+        <div class="prompt-toolbar">
+          <div class="toolbar-left">
+            <label class="icon-btn" for="docUpload" title="Upload PDF, DOCX, CSV, or TXT">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+              </svg>
+              <span>Upload PDF / DOC / CSV</span>
+              <input id="docUpload" type="file" accept=".pdf,.doc,.docx,.csv,.txt" hidden />
             </label>
-          </div>
-        </div>
 
-        <div id="batchSummary" class="kpi-grid hidden"></div>
-        <div id="batchTableWrap" class="table-wrap">
-          <p class="muted">Upload a CSV file or download the sample CSV above to test batch screening.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- ==================== TAB 3: 20K-RECORD MODEL BENCHMARKS ==================== -->
-    <section id="tab-metrics" class="tab-panel">
-      <div class="kpi-grid" id="modelKpiGrid"></div>
-
-      <div class="grid-two">
-        <div class="card">
-          <h2>Model Comparison &amp; Dataset Breakdown</h2>
-          <p class="muted" id="datasetSourceText">Loading training benchmarks...</p>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Classifier</th>
-                  <th>Feature Representation</th>
-                  <th>Test Accuracy</th>
-                  <th>Macro F1-Score</th>
-                </tr>
-              </thead>
-              <tbody id="modelCompareBody"></tbody>
-            </table>
+            <button id="toggleMetaBtn" class="icon-btn" type="button">+ Email / Stipend</button>
           </div>
 
-          <h3 class="subhead">Top Learned Lexical Indicators</h3>
-          <div id="topWordsGrid" class="words-grid"></div>
-        </div>
-
-        <div class="card">
-          <h2>3-Class Test Confusion Matrix</h2>
-          <p class="muted">Evaluated on 20% held-out stratified split across Legit, Suspicious, and Scam postings.</p>
-          <div id="cmContainer" class="table-wrap"></div>
-          <ul class="arch-list">
-            <li><strong>Primary Model:</strong> Multi-class L2-regularized Logistic Regression (<code>C=2.0</code>) trained on 600 sublinear TF-IDF unigrams/bigrams + 5 metadata indicators.</li>
-            <li><strong>Safety Override Layer:</strong> Deterministic policy rules catch explicit fee demands, OTP/bank requests, and free-email domain mismatches.</li>
-            <li><strong>Zero-Backend Inference:</strong> Runs directly in the browser via exported JSON model weights for instant zero-latency checks.</li>
-          </ul>
+          <button id="verifyBtn" class="send-btn" type="button" aria-label="Verify offer">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+          </button>
         </div>
       </div>
-    </section>
+
+      <div id="resultCard" class="response-card hidden">
+        <div class="response-top">
+          <div class="status-group">
+            <span id="statusBadge" class="status-badge scam">Scam &bull; 96% Risk</span>
+            <span id="detectedMeta" class="detected-meta"></span>
+          </div>
+
+          <button id="shareCardBtn" class="icon-btn" type="button" title="Download shareable verification card">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>
+            </svg>
+            <span>Save Card</span>
+          </button>
+        </div>
+
+        <ul id="reasonList" class="reason-list"></ul>
+        <div id="csvResultsWrap" class="csv-wrap hidden"></div>
+      </div>
+    </div>
   </main>
 
   <script src="app.js"></script>

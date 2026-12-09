@@ -1,48 +1,21 @@
 let MODEL = null;
+let lastResult = null;
 
 const FREE_DOMAINS = ["gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "rediffmail.com", "proton.me", "ymail.com"];
 
-const PRESETS = {
-  fee_scam: {
-    desc: "URGENT HIRING: Pay Rs 1499 registration and documentation fee to confirm your MNC internship slot immediately. Direct selection without interview!",
-    email: "hr.careers.india@gmail.com",
-    stipend: 0,
-    website: false,
-    interview: false
-  },
-  id_phishing: {
-    desc: "Congratulations! Share your Aadhaar card, bank passbook front page, and UPI OTP today for stipend account verification and offer letter release.",
-    email: "onboarding.desk@outlook.com",
-    stipend: 18000,
-    website: false,
-    interview: false
-  },
-  unpaid_vague: {
-    desc: "Online virtual business development internship with certificate only. No stipend, no mentor assigned, and candidates must bring 10 paid course referrals.",
-    email: "internships.team@gmail.com",
-    stipend: 0,
-    website: false,
-    interview: false
-  },
-  verified_tech: {
-    desc: "Software Engineering Intern selected via 45-minute DSA coding round and technical panel interview. Includes engineering mentorship, GitHub code reviews, and official offer letter with zero fees.",
-    email: "university-hiring@zoho.com",
-    stipend: 20000,
-    website: true,
-    interview: true
-  }
-};
+if (window.pdfjsLib) {
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+}
 
 async function init() {
   try {
     const res = await fetch("web_data/internguard_model.json");
     MODEL = await res.json();
-    renderMetricsTab();
-  } catch (err) {
-    console.warn("Model JSON not loaded yet; using heuristic fallback.", err);
+  } catch (e) {
+    console.warn("Using built-in scoring engine.", e);
   }
-  setupEvents();
-  runSingleScan();
+  bindEvents();
 }
 
 function tokenize(text) {
@@ -55,20 +28,36 @@ function tokenize(text) {
   return tokens;
 }
 
-function extractDomain(emailInput) {
-  const val = String(emailInput || "").trim().toLowerCase();
-  if (!val) return "";
-  return val.includes("@") ? val.split("@").pop() : val;
+function autoExtractSignals(text, manualEmail, manualStipend) {
+  let domain = "";
+  const cleanManualEmail = String(manualEmail || "").trim().toLowerCase();
+  if (cleanManualEmail) {
+    domain = cleanManualEmail.includes("@") ? cleanManualEmail.split("@").pop() : cleanManualEmail;
+  } else {
+    const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+    if (emailMatch) domain = emailMatch[1].toLowerCase();
+  }
+
+  let stipend = Number(manualStipend || 0);
+  if (!stipend) {
+    const stipendMatch = text.match(/(?:rs\.?|inr|₹)\s*([0-9,]{3,7})/i);
+    if (stipendMatch) {
+      const val = Number(stipendMatch[1].replace(/,/g, ""));
+      if (val >= 1000) stipend = val;
+    }
+  }
+
+  const hasWebsite = /(https?:\/\/|linkedin\.com|www\.)/i.test(text);
+  const hasInterview = /(interview|coding round|technical round|assessment|hr round)/i.test(text);
+  return { domain, stipend, hasWebsite, hasInterview };
 }
 
-function predictOffer(desc, emailInput, stipend, hasWebsite, hasInterview) {
-  const domain = extractDomain(emailInput);
+function analyzeOffer(text, manualEmail = "", manualStipend = 0) {
+  const { domain, stipend, hasWebsite, hasInterview } = autoExtractSignals(text, manualEmail, manualStipend);
   const isFreeDomain = !domain || FREE_DOMAINS.some((d) => domain.endsWith(d));
   const isOfficial = isFreeDomain ? 0.0 : 1.0;
-  const hasStipend = Number(stipend) > 0 ? 1.0 : 0.0;
-  const unrealisticStipend = Number(stipend) >= 35000 ? 1.0 : 0.0;
-  const logoFlag = hasWebsite ? 1.0 : 0.0;
-  const interviewFlag = hasInterview ? 1.0 : 0.0;
+  const hasStipend = stipend > 0 ? 1.0 : 0.0;
+  const unrealisticStipend = stipend >= 35000 ? 1.0 : 0.0;
 
   let probs = { legit: 0.33, suspicious: 0.33, scam: 0.34 };
 
@@ -76,7 +65,7 @@ function predictOffer(desc, emailInput, stipend, hasWebsite, hasInterview) {
     const nText = MODEL.num_text_features;
     const vec = new Float64Array(nText + 5);
     const counts = new Map();
-    tokenize(desc).forEach((tok) => {
+    tokenize(text).forEach((tok) => {
       if (Object.prototype.hasOwnProperty.call(MODEL.vocabulary, tok)) {
         const idx = MODEL.vocabulary[tok];
         counts.set(idx, (counts.get(idx) || 0) + 1);
@@ -85,21 +74,20 @@ function predictOffer(desc, emailInput, stipend, hasWebsite, hasInterview) {
 
     let normSq = 0;
     counts.forEach((tf, idx) => {
-      const subTf = 1 + Math.log(tf);
-      const val = subTf * MODEL.idf[idx];
+      const val = (1 + Math.log(tf)) * MODEL.idf[idx];
       vec[idx] = val;
       normSq += val * val;
     });
     if (normSq > 0) {
-      const invNorm = 1 / Math.sqrt(normSq);
-      counts.forEach((_, idx) => { vec[idx] *= invNorm; });
+      const inv = 1 / Math.sqrt(normSq);
+      counts.forEach((_, idx) => { vec[idx] *= inv; });
     }
 
     vec[nText + 0] = isOfficial;
     vec[nText + 1] = hasStipend;
     vec[nText + 2] = unrealisticStipend;
-    vec[nText + 3] = logoFlag;
-    vec[nText + 4] = interviewFlag;
+    vec[nText + 3] = hasWebsite ? 1.0 : 0.0;
+    vec[nText + 4] = hasInterview ? 1.0 : 0.0;
 
     const logits = MODEL.classes.map((_, cIdx) => {
       let sum = MODEL.intercept[cIdx];
@@ -116,47 +104,49 @@ function predictOffer(desc, emailInput, stipend, hasWebsite, hasInterview) {
     MODEL.classes.forEach((cls, i) => { probs[cls] = exps[i] / sumExp; });
   }
 
-  // Deterministic fraud & safety explainability signals
-  const text = desc.toLowerCase();
-  const signals = [];
+  const lower = text.toLowerCase();
+  const reasons = [];
 
-  const asksFee = /(registration fee|training fee|security deposit|pay rs|pay ₹|upfront payment|processing charge|kit fee|certification fee|via upi)/i.test(text);
-  const asksSensitive = /(aadhaar|aadhar|pan card|passbook|bank details|otp|upi pin)/i.test(text);
-  const noInterview = /(no interview|without interview|direct joining|direct selection|guaranteed job|guaranteed placement)/i.test(text);
-  const referralTrap = /(referral|sell course|buy company product|commission only)/i.test(text);
+  const asksFee = /(registration fee|training fee|security deposit|pay rs|pay ₹|upfront payment|processing charge|kit fee|certification fee|via upi)/i.test(lower);
+  const asksSensitive = /(aadhaar|aadhar|pan card|passbook|bank details|otp|upi pin)/i.test(lower);
+  const noInterview = /(no interview|without interview|direct joining|direct selection|guaranteed job|guaranteed placement)/i.test(lower);
+  const referralTrap = /(referral|sell course|buy company product|commission only|certificate only)/i.test(lower);
 
   if (asksFee) {
-    signals.push({ type: "bad", text: "Critical Scam Flag: Requests upfront registration, training, or deposit payment." });
-    probs.scam = Math.max(probs.scam, 0.94);
-    probs.legit *= 0.1;
+    reasons.push("Asks for upfront registration, training, or deposit payment.");
+    probs.scam = Math.max(probs.scam, 0.95);
+    probs.legit *= 0.08;
   }
   if (asksSensitive) {
-    signals.push({ type: "bad", text: "Identity / Financial Phishing: Requests sensitive ID, bank passbook, or OTP prematurely." });
-    probs.scam = Math.max(probs.scam, 0.92);
-    probs.legit *= 0.1;
+    reasons.push("Requests sensitive personal ID, bank details, or OTP prematurely.");
+    probs.scam = Math.max(probs.scam, 0.93);
+    probs.legit *= 0.08;
   }
   if (noInterview) {
-    signals.push({ type: "bad", text: "Hiring Red Flag: Promises direct selection or guaranteed placement without an interview." });
+    reasons.push("Promises direct joining or guaranteed placement without an interview.");
     probs.scam = Math.min(0.98, probs.scam + 0.18);
   }
   if (referralTrap) {
-    signals.push({ type: "warn", text: "Suspicious Structure: Unpaid/referral-driven task model instead of genuine mentorship." });
+    reasons.push("Unpaid or referral-based structure with no verified mentorship.");
     probs.suspicious = Math.max(probs.suspicious, 0.72);
   }
-  if (isFreeDomain) {
-    signals.push({ type: "warn", text: `Unverified Recruiter Domain (${domain || "missing"}): Uses a free personal email provider rather than a corporate domain.` });
-  } else {
-    signals.push({ type: "good", text: `Corporate / Institutional Domain Verified (${domain}).` });
+  if (domain) {
+    if (isFreeDomain) {
+      reasons.push(`Uses an unverified personal email domain (${domain}).`);
+    } else {
+      reasons.push(`Verified corporate or institutional email domain (${domain}).`);
+    }
+  } else if (probs.scam > 0.5 || probs.suspicious > 0.5) {
+    reasons.push("No official company domain or verified website found in the message.");
   }
-  if (hasInterview && hasWebsite) {
-    signals.push({ type: "good", text: "Verified Hiring Process: Formal technical/HR interview and official company presence confirmed." });
+  if (hasInterview && !asksFee && !asksSensitive) {
+    reasons.push("Mentions a formal interview or technical assessment process.");
   }
-  if (Number(stipend) >= 35000 && isFreeDomain) {
-    signals.push({ type: "bad", text: `Unrealistic Stipend (₹${Number(stipend).toLocaleString()}): High payout paired with unverified free email domain.` });
-    probs.scam = Math.max(probs.scam, 0.88);
+  if (stipend >= 35000 && isFreeDomain) {
+    reasons.push(`Unusually high stipend (₹${stipend.toLocaleString()}) paired with an unverified domain.`);
+    probs.scam = Math.max(probs.scam, 0.9);
   }
 
-  // Re-normalize probabilities
   const total = probs.legit + probs.suspicious + probs.scam;
   probs.legit /= total;
   probs.suspicious /= total;
@@ -166,253 +156,198 @@ function predictOffer(desc, emailInput, stipend, hasWebsite, hasInterview) {
   if (probs.scam >= probs.legit && probs.scam >= probs.suspicious) label = "scam";
   else if (probs.suspicious >= probs.legit) label = "suspicious";
 
-  const riskScore = Math.round((probs.scam * 100) + (probs.suspicious * 45));
+  const riskScore = Math.min(99, Math.max(4, Math.round(probs.scam * 100 + probs.suspicious * 45)));
   return {
     label,
-    riskScore: Math.min(99, Math.max(3, riskScore)),
-    probs,
-    signals
+    riskScore,
+    domain,
+    stipend,
+    reasons: reasons.slice(0, 3)
   };
 }
 
-function runSingleScan() {
-  const desc = document.getElementById("offerDesc").value;
-  const email = document.getElementById("recruiterEmail").value;
-  const stipend = Number(document.getElementById("stipendInput").value || 0);
-  const website = document.getElementById("hasWebsiteCheck").checked;
-  const interview = document.getElementById("hasInterviewCheck").checked;
+function renderSingleResult(text) {
+  if (!text.trim()) return;
+  const email = document.getElementById("emailInput").value;
+  const stipend = document.getElementById("stipendInput").value;
+  const res = analyzeOffer(text, email, stipend);
+  lastResult = { ...res, text };
 
-  const res = predictOffer(desc, email, stipend, website, interview);
+  const card = document.getElementById("resultCard");
+  const badge = document.getElementById("statusBadge");
+  const meta = document.getElementById("detectedMeta");
+  const list = document.getElementById("reasonList");
+  const csvWrap = document.getElementById("csvResultsWrap");
 
-  const verdictEl = document.getElementById("verdictText");
-  const riskEl = document.getElementById("riskScoreText");
+  card.classList.remove("hidden");
+  csvWrap.classList.add("hidden");
+  list.classList.remove("hidden");
 
+  badge.className = `status-badge ${res.label}`;
   if (res.label === "scam") {
-    verdictEl.textContent = "HIGH RISK — SCAM DETECTED";
-    verdictEl.style.color = "var(--scam)";
-    riskEl.style.color = "var(--scam)";
+    badge.textContent = `Scam \u2022 ${res.riskScore}% Risk`;
   } else if (res.label === "suspicious") {
-    verdictEl.textContent = "CAUTION — SUSPICIOUS OFFER";
-    verdictEl.style.color = "var(--suspicious)";
-    riskEl.style.color = "var(--suspicious)";
+    badge.textContent = `Suspicious \u2022 ${res.riskScore}% Risk`;
   } else {
-    verdictEl.textContent = "VERIFIED — LEGITIMATE PATTERN";
-    verdictEl.style.color = "var(--legit)";
-    riskEl.style.color = "var(--legit)";
+    badge.textContent = `Verified \u2022 Legit`;
   }
 
-  riskEl.textContent = `${res.riskScore}%`;
-  document.getElementById("legitPct").textContent = `${(res.probs.legit * 100).toFixed(1)}%`;
-  document.getElementById("suspiciousPct").textContent = `${(res.probs.suspicious * 100).toFixed(1)}%`;
-  document.getElementById("scamPct").textContent = `${(res.probs.scam * 100).toFixed(1)}%`;
+  const metaParts = [];
+  if (res.domain) metaParts.push(res.domain);
+  if (res.stipend > 0) metaParts.push(`₹${res.stipend.toLocaleString()}/mo`);
+  meta.textContent = metaParts.join(" • ");
 
-  document.getElementById("legitBar").style.width = `${(res.probs.legit * 100).toFixed(1)}%`;
-  document.getElementById("suspiciousBar").style.width = `${(res.probs.suspicious * 100).toFixed(1)}%`;
-  document.getElementById("scamBar").style.width = `${(res.probs.scam * 100).toFixed(1)}%`;
-
-  const list = document.getElementById("signalsList");
-  list.innerHTML = res.signals.map((s) => `<li class="flag-${s.type}">${s.text}</li>`).join("");
+  list.innerHTML = res.reasons.map((r) => `<li>${r}</li>`).join("");
 }
 
-function setupEvents() {
-  document.querySelectorAll(".tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
-    });
+function renderCsvBatch(csvText) {
+  const lines = csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const rows = [];
+  lines.forEach((line, idx) => {
+    if (idx === 0 && line.toLowerCase().includes("description")) return;
+    const parts = line.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g) || [];
+    if (parts.length >= 1) {
+      const desc = parts[0].replace(/^"|"$/g, "");
+      const stipend = Number(parts[1] || 0);
+      const domain = (parts[2] || "").replace(/^"|"$/g, "");
+      const res = analyzeOffer(desc, domain, stipend);
+      rows.push({ desc, ...res });
+    }
   });
 
-  document.querySelectorAll("[data-preset]").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      const p = PRESETS[chip.dataset.preset];
-      document.getElementById("offerDesc").value = p.desc;
-      document.getElementById("recruiterEmail").value = p.email;
-      document.getElementById("stipendInput").value = p.stipend;
-      document.getElementById("hasWebsiteCheck").checked = p.website;
-      document.getElementById("hasInterviewCheck").checked = p.interview;
-      runSingleScan();
-    });
+  if (!rows.length) return;
+  const scamCount = rows.filter((r) => r.label === "scam").length;
+  const suspCount = rows.filter((r) => r.label === "suspicious").length;
+  const legitCount = rows.filter((r) => r.label === "legit").length;
+
+  const card = document.getElementById("resultCard");
+  const badge = document.getElementById("statusBadge");
+  const meta = document.getElementById("detectedMeta");
+  const list = document.getElementById("reasonList");
+  const csvWrap = document.getElementById("csvResultsWrap");
+
+  card.classList.remove("hidden");
+  list.classList.add("hidden");
+  csvWrap.classList.remove("hidden");
+
+  badge.className = `status-badge ${scamCount > 0 ? "scam" : "legit"}`;
+  badge.textContent = `Scanned ${rows.length} Offers`;
+  meta.textContent = `${legitCount} Legit • ${suspCount} Suspicious • ${scamCount} Scam`;
+
+  csvWrap.innerHTML = `
+    <table>
+      <thead><tr><th>Offer</th><th>Result</th><th>Risk</th></tr></thead>
+      <tbody>
+        ${rows.map((r) => `
+          <tr>
+            <td>${r.desc.slice(0, 68)}${r.desc.length > 68 ? "..." : ""}</td>
+            <td><span class="status-badge ${r.label}" style="font-size:0.74rem;padding:2px 8px;">${r.label.toUpperCase()}</span></td>
+            <td>${r.riskScore}%</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+async function extractTextFromFile(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".pdf") && window.pdfjsLib) {
+    const buf = await file.arrayBuffer();
+    const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+    let fullText = "";
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      fullText += content.items.map((item) => item.str).join(" ") + "\n";
+    }
+    return fullText;
+  }
+  if (name.endsWith(".docx") && window.mammoth) {
+    const buf = await file.arrayBuffer();
+    const result = await window.mammoth.extractRawText({ arrayBuffer: buf });
+    return result.value;
+  }
+  return await file.text();
+}
+
+function bindEvents() {
+  const input = document.getElementById("offerInput");
+  const verifyBtn = document.getElementById("verifyBtn");
+
+  verifyBtn.addEventListener("click", () => renderSingleResult(input.value));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      renderSingleResult(input.value);
+    }
   });
 
-  document.getElementById("scanBtn").addEventListener("click", runSingleScan);
-  document.getElementById("clearBtn").addEventListener("click", () => {
-    document.getElementById("offerDesc").value = "";
-    document.getElementById("recruiterEmail").value = "";
-    document.getElementById("stipendInput").value = 0;
-    document.getElementById("hasWebsiteCheck").checked = false;
-    document.getElementById("hasInterviewCheck").checked = false;
-    runSingleScan();
+  document.getElementById("toggleMetaBtn").addEventListener("click", () => {
+    document.getElementById("optionalFields").classList.toggle("hidden");
   });
 
-  // Sample CSV download & batch screening
-  document.getElementById("sampleCsvBtn").addEventListener("click", () => {
-    const csv = [
-      "description,stipend,email_domain",
-      '"Pay Rs 999 registration fee for guaranteed internship certificate",0,gmail.com',
-      '"Software Developer Intern selected via coding test and HR interview",18000,zoho.com',
-      '"Unpaid virtual internship with no mentor or company website",0,outlook.com',
-      '"AI Research Intern under faculty guidance with official offer letter",12000,iitm.ac.in'
-    ].join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    a.download = "internguard_sample_postings.csv";
-    a.click();
-  });
-
-  document.getElementById("batchCsvInput").addEventListener("change", async (e) => {
+  document.getElementById("docUpload").addEventListener("change", async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const text = await file.text();
-    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const rows = [];
-    lines.forEach((line, idx) => {
-      if (idx === 0 && line.toLowerCase().includes("description")) return;
-      const parts = line.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g) || [];
-      if (parts.length >= 1) {
-        const desc = parts[0].replace(/^"|"$/g, "");
-        const stipend = Number(parts[1] || 0);
-        const domain = (parts[2] || "").replace(/^"|"$/g, "");
-        const res = predictOffer(desc, domain, stipend, !FREE_DOMAINS.includes(domain), stipend >= 8000);
-        rows.push({ desc, stipend, domain, ...res });
-      }
-    });
 
-    const counts = { legit: 0, suspicious: 0, scam: 0 };
-    rows.forEach((r) => { counts[r.label]++; });
+    document.getElementById("fileNameLabel").textContent = file.name;
+    document.getElementById("filePill").classList.remove("hidden");
 
-    const sumEl = document.getElementById("batchSummary");
-    sumEl.classList.remove("hidden");
-    sumEl.innerHTML = `
-      <div class="kpi-card"><span class="small-label">TOTAL SCANNED</span><div class="kpi-val">${rows.length}</div></div>
-      <div class="kpi-card"><span class="small-label">LEGITIMATE</span><div class="kpi-val" style="color:var(--legit)">${counts.legit}</div></div>
-      <div class="kpi-card"><span class="small-label">SUSPICIOUS</span><div class="kpi-val" style="color:var(--suspicious)">${counts.suspicious}</div></div>
-      <div class="kpi-card"><span class="small-label">SCAM FLAGGED</span><div class="kpi-val" style="color:var(--scam)">${counts.scam}</div></div>
-    `;
-
-    document.getElementById("batchTableWrap").innerHTML = `
-      <table>
-        <thead><tr><th>Posting Summary</th><th>Domain</th><th>Stipend</th><th>Risk</th><th>Verdict</th></tr></thead>
-        <tbody>
-          ${rows.map((r) => `
-            <tr>
-              <td>${r.desc.slice(0, 75)}${r.desc.length > 75 ? "..." : ""}</td>
-              <td>${r.domain || "—"}</td>
-              <td>&#8377;${r.stipend.toLocaleString()}</td>
-              <td><strong>${r.riskScore}%</strong></td>
-              <td><span class="pill ${r.label}">${r.label}</span></td>
-            </tr>
-          `).join("")}
-        </tbody>
-      </table>
-    `;
+    const extracted = await extractTextFromFile(file);
+    if (file.name.toLowerCase().endsWith(".csv")) {
+      input.value = `Uploaded CSV: ${file.name}`;
+      renderCsvBatch(extracted);
+    } else {
+      input.value = extracted.trim().slice(0, 3000);
+      renderSingleResult(input.value);
+    }
     e.target.value = "";
   });
 
-  // Export JSON & PNG Verification Cards
-  document.getElementById("downloadAuditJsonBtn").addEventListener("click", () => {
-    const payload = {
-      tool: "InternGuard — AI Internship & Recruitment Fraud Detector",
-      timestamp: new Date().toISOString(),
-      offer_text: document.getElementById("offerDesc").value,
-      recruiter_email: document.getElementById("recruiterEmail").value,
-      stipend_inr: Number(document.getElementById("stipendInput").value || 0),
-      verdict: document.getElementById("verdictText").textContent,
-      risk_score: document.getElementById("riskScoreText").textContent,
-      probabilities: {
-        legit: document.getElementById("legitPct").textContent,
-        suspicious: document.getElementById("suspiciousPct").textContent,
-        scam: document.getElementById("scamPct").textContent
-      }
-    };
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
-    a.download = "internguard_verification_report.json";
-    a.click();
+  document.getElementById("removeFileBtn").addEventListener("click", () => {
+    document.getElementById("filePill").classList.add("hidden");
+    input.value = "";
+    document.getElementById("resultCard").classList.add("hidden");
   });
 
-  document.getElementById("downloadAuditPngBtn").addEventListener("click", () => {
+  document.getElementById("shareCardBtn").addEventListener("click", () => {
+    if (!lastResult) return;
     const canvas = document.createElement("canvas");
-    canvas.width = 860;
-    canvas.height = 460;
+    canvas.width = 760;
+    canvas.height = 360;
     const ctx = canvas.getContext("2d");
 
     ctx.fillStyle = "#090d16";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = "#1f2937";
     ctx.lineWidth = 2;
     ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
 
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 22px Segoe UI, sans-serif";
-    ctx.fillText("InternGuard — Recruitment Fraud Audit Card", 36, 54);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 20px Segoe UI, sans-serif";
+    ctx.fillText("InternGuard Verification", 36, 54);
 
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "13px Segoe UI, sans-serif";
-    ctx.fillText(`Verified on ${new Date().toLocaleString()} | Hybrid TF-IDF + Logistic Regression`, 36, 78);
+    ctx.fillStyle = lastResult.label === "scam" ? "#f43f5e" : lastResult.label === "suspicious" ? "#f59e0b" : "#22c55e";
+    ctx.font = "bold 24px Segoe UI, sans-serif";
+    const title = lastResult.label === "scam"
+      ? `Scam • ${lastResult.riskScore}% Risk`
+      : lastResult.label === "suspicious"
+      ? `Suspicious • ${lastResult.riskScore}% Risk`
+      : "Verified • Legit Offer";
+    ctx.fillText(title, 36, 102);
 
-    const verdict = document.getElementById("verdictText").textContent;
-    const risk = document.getElementById("riskScoreText").textContent;
-    ctx.fillStyle = verdict.includes("SCAM") ? "#f43f5e" : verdict.includes("SUSPICIOUS") ? "#f59e0b" : "#22c55e";
-    ctx.font = "bold 25px Segoe UI, sans-serif";
-    ctx.fillText(`${verdict} (${risk} Risk)`, 36, 126);
-
-    ctx.fillStyle = "#e2e8f0";
-    ctx.font = "14px Segoe UI, sans-serif";
-    ctx.fillText(`Recruiter Email: ${document.getElementById("recruiterEmail").value || "Not provided"}`, 36, 162);
-    ctx.fillText(`Stipend: Rs ${document.getElementById("stipendInput").value} | Scam Prob: ${document.getElementById("scamPct").textContent} | Legit Prob: ${document.getElementById("legitPct").textContent}`, 36, 186);
-
-    ctx.fillStyle = "#94a3b8";
-    ctx.fillText("Detected Audit Signals:", 36, 226);
-    const items = Array.from(document.querySelectorAll("#signalsList li")).slice(0, 4);
     ctx.fillStyle = "#cbd5e1";
-    items.forEach((li, i) => {
-      ctx.fillText(`• ${li.textContent.slice(0, 92)}`, 36, 254 + i * 26);
+    ctx.font = "15px Segoe UI, sans-serif";
+    lastResult.reasons.forEach((r, idx) => {
+      ctx.fillText(`• ${r.slice(0, 82)}`, 36, 152 + idx * 32);
     });
 
     const link = document.createElement("a");
-    link.download = "internguard_audit_card.png";
+    link.download = "internguard-check.png";
     link.href = canvas.toDataURL("image/png");
     link.click();
   });
-}
-
-function renderMetricsTab() {
-  if (!MODEL || !MODEL.metrics) return;
-  const m = MODEL.metrics;
-  document.getElementById("datasetSourceText").textContent = m.source_name;
-
-  document.getElementById("modelKpiGrid").innerHTML = `
-    <div class="kpi-card"><span class="small-label">TRAINING + TEST CORPUS</span><div class="kpi-val">${m.total_records.toLocaleString()}</div><span class="muted">Real EMSCAD + Campus records</span></div>
-    <div class="kpi-card"><span class="small-label">LOGISTIC REGRESSION ACC</span><div class="kpi-val">${(m.lr_accuracy * 100).toFixed(1)}%</div><span class="muted">Macro F1: ${(m.lr_macro_f1 * 100).toFixed(1)}%</span></div>
-    <div class="kpi-card"><span class="small-label">MULTINOMIAL NB BASELINE</span><div class="kpi-val">${(m.nb_accuracy * 100).toFixed(1)}%</div><span class="muted">Macro F1: ${(m.nb_macro_f1 * 100).toFixed(1)}%</span></div>
-    <div class="kpi-card"><span class="small-label">VOCABULARY + METADATA</span><div class="kpi-val">605</div><span class="muted">600 TF-IDF n-grams + 5 signals</span></div>
-  `;
-
-  document.getElementById("modelCompareBody").innerHTML = `
-    <tr><td><strong>Logistic Regression (Primary)</strong></td><td>Sublinear TF-IDF (1,2)-gram + 5 Metadata Features</td><td><strong>${(m.lr_accuracy * 100).toFixed(2)}%</strong></td><td><strong>${(m.lr_macro_f1 * 100).toFixed(2)}%</strong></td></tr>
-    <tr><td>Multinomial Naive Bayes (Baseline)</td><td>Sublinear TF-IDF (1,2)-gram + 5 Metadata Features</td><td>${(m.nb_accuracy * 100).toFixed(2)}%</td><td>${(m.nb_macro_f1 * 100).toFixed(2)}%</td></tr>
-  `;
-
-  const classes = MODEL.classes;
-  const cm = m.confusion_matrix;
-  document.getElementById("cmContainer").innerHTML = `
-    <table>
-      <thead><tr><th>Actual \\ Predicted</th>${classes.map((c) => `<th>${c.toUpperCase()}</th>`).join("")}</tr></thead>
-      <tbody>
-        ${cm.map((row, rIdx) => `<tr><td><strong>${classes[rIdx].toUpperCase()}</strong></td>${row.map((val) => `<td>${val}</td>`).join("")}</tr>`).join("")}
-      </tbody>
-    </table>
-  `;
-
-  const tw = m.top_indicators;
-  document.getElementById("topWordsGrid").innerHTML = classes.map((cls) => `
-    <div class="word-box">
-      <span class="pill ${cls}">${cls}</span>
-      <p style="margin:8px 0 0;color:#cbd5e1;">${(tw[cls] || []).join(", ")}</p>
-    </div>
-  `).join("");
 }
 
 init();
